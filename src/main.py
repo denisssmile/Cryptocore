@@ -1,148 +1,246 @@
-
 import argparse
+import os
 import sys
 from pathlib import Path
 
 from Crypto.Cipher import AES
 
-
 BLOCK_SIZE = 16
+MODES = ("ecb", "cbc", "cfb", "ofb", "ctr")
 
 
 def parse_key(key_hex: str) -> bytes:
-    """Проверяет и преобразует HEX-ключ AES-128 в байты."""
     try:
         key = bytes.fromhex(key_hex)
     except ValueError as exc:
-        raise ValueError(
-            "Ключ должен быть шестнадцатеричной строкой."
-        ) from exc
-
-    if len(key) != 16:
-        raise ValueError(
-            "Ключ AES-128 должен содержать 32 HEX-символа (16 байт)."
-        )
-
+        raise ValueError("Ключ должен быть шестнадцатеричной строкой.") from exc
+    if len(key) != BLOCK_SIZE:
+        raise ValueError("Ключ AES-128 должен содержать 32 HEX-символа (16 байт).")
     return key
 
 
+def parse_iv(iv_hex: str) -> bytes:
+    try:
+        iv = bytes.fromhex(iv_hex)
+    except ValueError as exc:
+        raise ValueError("IV должен быть шестнадцатеричной строкой.") from exc
+    if len(iv) != BLOCK_SIZE:
+        raise ValueError("IV должен содержать 32 HEX-символа (16 байт).")
+    return iv
+
+
 def add_padding(data: bytes) -> bytes:
-    """Добавляет дополнение PKCS#7."""
     padding_length = BLOCK_SIZE - len(data) % BLOCK_SIZE
     return data + bytes([padding_length]) * padding_length
 
 
 def remove_padding(data: bytes) -> bytes:
-    """Проверяет и удаляет дополнение PKCS#7."""
-    if not data or len(data) % BLOCK_SIZE != 0:
+    if not data or len(data) % BLOCK_SIZE:
         raise ValueError("Некорректный размер данных для PKCS#7.")
-
     padding_length = data[-1]
-
     if not 1 <= padding_length <= BLOCK_SIZE:
         raise ValueError("Некорректное дополнение PKCS#7.")
-
     expected = bytes([padding_length]) * padding_length
-
     if data[-padding_length:] != expected:
         raise ValueError("Проверка дополнения PKCS#7 не пройдена.")
-
     return data[:-padding_length]
 
 
+def _aes_ecb(key: bytes):
+    return AES.new(key, AES.MODE_ECB)
+
+
 def encrypt_ecb(data: bytes, key: bytes) -> bytes:
-    """Шифрует данные AES-128 в режиме ECB."""
-    padded = add_padding(data)
-    cipher = AES.new(key, AES.MODE_ECB)
-    blocks = []
-
-    for offset in range(0, len(padded), BLOCK_SIZE):
-        block = padded[offset:offset + BLOCK_SIZE]
-        blocks.append(cipher.encrypt(block))
-
-    return b"".join(blocks)
+    data = add_padding(data)
+    cipher = _aes_ecb(key)
+    return b"".join(cipher.encrypt(data[i:i + BLOCK_SIZE])
+                    for i in range(0, len(data), BLOCK_SIZE))
 
 
 def decrypt_ecb(data: bytes, key: bytes) -> bytes:
-    """Расшифровывает AES-128 ECB и удаляет PKCS#7."""
-    if not data or len(data) % BLOCK_SIZE != 0:
-        raise ValueError(
-            "Зашифрованный файл должен содержать целое "
-            "число блоков по 16 байт."
-        )
+    if not data or len(data) % BLOCK_SIZE:
+        raise ValueError("Зашифрованные данные ECB должны быть кратны 16 байтам.")
+    cipher = _aes_ecb(key)
+    plain = b"".join(cipher.decrypt(data[i:i + BLOCK_SIZE])
+                     for i in range(0, len(data), BLOCK_SIZE))
+    return remove_padding(plain)
 
-    cipher = AES.new(key, AES.MODE_ECB)
-    blocks = []
 
-    for offset in range(0, len(data), BLOCK_SIZE):
-        block = data[offset:offset + BLOCK_SIZE]
-        blocks.append(cipher.decrypt(block))
+def encrypt_cbc(data: bytes, key: bytes, iv: bytes) -> bytes:
+    cipher = _aes_ecb(key)
+    padded = add_padding(data)
+    previous = iv
+    output = []
+    for i in range(0, len(padded), BLOCK_SIZE):
+        block = padded[i:i + BLOCK_SIZE]
+        mixed = bytes(a ^ b for a, b in zip(block, previous))
+        encrypted = cipher.encrypt(mixed)
+        output.append(encrypted)
+        previous = encrypted
+    return b"".join(output)
 
-    return remove_padding(b"".join(blocks))
+
+def decrypt_cbc(data: bytes, key: bytes, iv: bytes) -> bytes:
+    if not data or len(data) % BLOCK_SIZE:
+        raise ValueError("Зашифрованные данные CBC должны быть кратны 16 байтам.")
+    cipher = _aes_ecb(key)
+    previous = iv
+    output = []
+    for i in range(0, len(data), BLOCK_SIZE):
+        block = data[i:i + BLOCK_SIZE]
+        decrypted = cipher.decrypt(block)
+        output.append(bytes(a ^ b for a, b in zip(decrypted, previous)))
+        previous = block
+    return remove_padding(b"".join(output))
+
+
+def encrypt_cfb(data: bytes, key: bytes, iv: bytes) -> bytes:
+    cipher = _aes_ecb(key)
+    feedback = iv
+    output = []
+    for i in range(0, len(data), BLOCK_SIZE):
+        segment = data[i:i + BLOCK_SIZE]
+        stream = cipher.encrypt(feedback)
+        encrypted = bytes(a ^ b for a, b in zip(segment, stream))
+        output.append(encrypted)
+        if len(encrypted) == BLOCK_SIZE:
+            feedback = encrypted
+    return b"".join(output)
+
+
+def decrypt_cfb(data: bytes, key: bytes, iv: bytes) -> bytes:
+    cipher = _aes_ecb(key)
+    feedback = iv
+    output = []
+    for i in range(0, len(data), BLOCK_SIZE):
+        segment = data[i:i + BLOCK_SIZE]
+        stream = cipher.encrypt(feedback)
+        plain = bytes(a ^ b for a, b in zip(segment, stream))
+        output.append(plain)
+        if len(segment) == BLOCK_SIZE:
+            feedback = segment
+    return b"".join(output)
+
+
+def encrypt_ofb(data: bytes, key: bytes, iv: bytes) -> bytes:
+    cipher = _aes_ecb(key)
+    feedback = iv
+    output = []
+    for i in range(0, len(data), BLOCK_SIZE):
+        feedback = cipher.encrypt(feedback)
+        segment = data[i:i + BLOCK_SIZE]
+        output.append(bytes(a ^ b for a, b in zip(segment, feedback)))
+    return b"".join(output)
+
+
+def decrypt_ofb(data: bytes, key: bytes, iv: bytes) -> bytes:
+    return encrypt_ofb(data, key, iv)
+
+
+def _crypt_ctr(data: bytes, key: bytes, iv: bytes) -> bytes:
+    cipher = _aes_ecb(key)
+    counter = int.from_bytes(iv, "big")
+    output = []
+    for i in range(0, len(data), BLOCK_SIZE):
+        stream = cipher.encrypt(counter.to_bytes(BLOCK_SIZE, "big"))
+        segment = data[i:i + BLOCK_SIZE]
+        output.append(bytes(a ^ b for a, b in zip(segment, stream)))
+        counter = (counter + 1) % (1 << 128)
+    return b"".join(output)
+
+
+def encrypt_ctr(data: bytes, key: bytes, iv: bytes) -> bytes:
+    return _crypt_ctr(data, key, iv)
+
+
+def decrypt_ctr(data: bytes, key: bytes, iv: bytes) -> bytes:
+    return _crypt_ctr(data, key, iv)
+
+
+def encrypt_data(data: bytes, key: bytes, mode: str, iv: bytes | None = None):
+    if mode == "ecb":
+        return encrypt_ecb(data, key), None
+    if iv is None:
+        iv = os.urandom(BLOCK_SIZE)
+    if mode == "cbc":
+        result = encrypt_cbc(data, key, iv)
+    elif mode == "cfb":
+        result = encrypt_cfb(data, key, iv)
+    elif mode == "ofb":
+        result = encrypt_ofb(data, key, iv)
+    elif mode == "ctr":
+        result = encrypt_ctr(data, key, iv)
+    else:
+        raise ValueError(f"Неподдерживаемый режим: {mode}")
+    return iv + result, iv
+
+
+def decrypt_data(data: bytes, key: bytes, mode: str, iv: bytes | None = None) -> bytes:
+    if mode == "ecb":
+        if iv is not None:
+            raise ValueError("Параметр --iv не используется в режиме ECB.")
+        return decrypt_ecb(data, key)
+    if iv is None:
+        if len(data) < BLOCK_SIZE:
+            raise ValueError("Файл слишком короткий: в нём отсутствует полный IV (16 байт).")
+        iv, data = data[:BLOCK_SIZE], data[BLOCK_SIZE:]
+    if len(iv) != BLOCK_SIZE:
+        raise ValueError("IV должен содержать ровно 16 байт.")
+    if mode == "cbc":
+        return decrypt_cbc(data, key, iv)
+    if mode == "cfb":
+        return decrypt_cfb(data, key, iv)
+    if mode == "ofb":
+        return decrypt_ofb(data, key, iv)
+    if mode == "ctr":
+        return decrypt_ctr(data, key, iv)
+    raise ValueError(f"Неподдерживаемый режим: {mode}")
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cryptocore",
-        description="Шифрование файлов с помощью AES-128 ECB.",
+        description="Шифрование файлов AES-128 (ECB, CBC, CFB, OFB, CTR).",
     )
-
-    parser.add_argument(
-        "--algorithm", required=True, choices=["aes"]
-    )
-    parser.add_argument(
-        "--mode", required=True, choices=["ecb"]
-    )
-
+    parser.add_argument("--algorithm", required=True, choices=["aes"])
+    parser.add_argument("--mode", required=True, choices=MODES)
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument("--encrypt", action="store_true")
     operation.add_argument("--decrypt", action="store_true")
-
     parser.add_argument("--key", required=True)
+    parser.add_argument("--iv", help="IV в HEX (только для расшифровки режимов CBC/CFB/OFB/CTR)")
     parser.add_argument("--input", required=True)
     parser.add_argument("--output")
-
     return parser
 
 
 def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
-
     try:
         key = parse_key(args.key)
+        if args.encrypt and args.iv is not None:
+            raise ValueError("--iv нельзя указывать при шифровании: IV генерируется автоматически.")
+        if args.mode == "ecb" and args.iv is not None:
+            raise ValueError("--iv не применяется в режиме ECB.")
+        iv = parse_iv(args.iv) if args.iv is not None else None
+
         input_path = Path(args.input)
-
         if not input_path.is_file():
-            raise ValueError(
-                f"Входной файл не найден: {input_path}"
-            )
-
-        if args.output:
-            output_path = Path(args.output)
-        elif args.encrypt:
-            output_path = Path(str(input_path) + ".enc")
-        else:
-            output_path = Path(str(input_path) + ".dec")
-
+            raise ValueError(f"Входной файл не найден: {input_path}")
+        output_path = Path(args.output) if args.output else (
+            Path(str(input_path) + ".enc") if args.encrypt else Path(str(input_path) + ".dec")
+        )
         if input_path.resolve() == output_path.resolve():
-            raise ValueError(
-                "Входной и выходной файлы должны отличаться."
-            )
+            raise ValueError("Входной и выходной файлы должны отличаться.")
 
         data = input_path.read_bytes()
-
-        if args.encrypt:
-            result = encrypt_ecb(data, key)
-        else:
-            result = decrypt_ecb(data, key)
-
+        result = (encrypt_data(data, key, args.mode)[0] if args.encrypt
+                  else decrypt_data(data, key, args.mode, iv))
         output_path.write_bytes(result)
-
         action = "Зашифровано" if args.encrypt else "Расшифровано"
-        print(f"{action}: {input_path} -> {output_path}")
+        print(f"{action} ({args.mode.upper()}): {input_path} -> {output_path}")
         return 0
-
     except (ValueError, OSError) as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
         return 1
