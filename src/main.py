@@ -1,9 +1,13 @@
 import argparse
-import os
 import sys
 from pathlib import Path
 
 from Crypto.Cipher import AES
+
+try:  # Supports both `python -m src.main` and `python src/main.py`.
+    from src.csprng import generate_random_bytes
+except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from csprng import generate_random_bytes
 
 BLOCK_SIZE = 16
 MODES = ("ecb", "cbc", "cfb", "ofb", "ctr")
@@ -157,11 +161,22 @@ def decrypt_ctr(data: bytes, key: bytes, iv: bytes) -> bytes:
     return _crypt_ctr(data, key, iv)
 
 
+def is_weak_key(key: bytes) -> bool:
+    """Detect a few obvious weak/demo keys (not a general strength estimator)."""
+    if not key:
+        return True
+    if len(set(key)) == 1:
+        return True
+    if key == bytes(range(len(key))) or key == bytes(range(255, 255 - len(key), -1)):
+        return True
+    return False
+
+
 def encrypt_data(data: bytes, key: bytes, mode: str, iv: bytes | None = None):
     if mode == "ecb":
         return encrypt_ecb(data, key), None
     if iv is None:
-        iv = os.urandom(BLOCK_SIZE)
+        iv = generate_random_bytes(BLOCK_SIZE)
     if mode == "cbc":
         result = encrypt_cbc(data, key, iv)
     elif mode == "cfb":
@@ -207,7 +222,7 @@ def build_parser() -> argparse.ArgumentParser:
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument("--encrypt", action="store_true")
     operation.add_argument("--decrypt", action="store_true")
-    parser.add_argument("--key", required=True)
+    parser.add_argument("--key", help="Ключ AES-128 в HEX (при шифровании можно не указывать)")
     parser.add_argument("--iv", help="IV в HEX (только для расшифровки режимов CBC/CFB/OFB/CTR)")
     parser.add_argument("--input", required=True)
     parser.add_argument("--output")
@@ -218,7 +233,8 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
     try:
-        key = parse_key(args.key)
+        if args.decrypt and args.key is None:
+            parser.error("для расшифрования параметр --key обязателен.")
         if args.encrypt and args.iv is not None:
             raise ValueError("--iv нельзя указывать при шифровании: IV генерируется автоматически.")
         if args.mode == "ecb" and args.iv is not None:
@@ -234,6 +250,18 @@ def main() -> int:
         if input_path.resolve() == output_path.resolve():
             raise ValueError("Входной и выходной файлы должны отличаться.")
 
+        if args.key is None:
+            key = generate_random_bytes(BLOCK_SIZE)
+            print(f"[INFO] Generated random key: {key.hex()}", flush=True)
+        else:
+            key = parse_key(args.key)
+            if is_weak_key(key):
+                print(
+                    "[WARNING] Переданный ключ выглядит слабым "
+                    "(например, состоит из одинаковых или последовательных байтов).",
+                    file=sys.stderr,
+                )
+
         data = input_path.read_bytes()
         result = (encrypt_data(data, key, args.mode)[0] if args.encrypt
                   else decrypt_data(data, key, args.mode, iv))
@@ -241,7 +269,7 @@ def main() -> int:
         action = "Зашифровано" if args.encrypt else "Расшифровано"
         print(f"{action} ({args.mode.upper()}): {input_path} -> {output_path}")
         return 0
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, RuntimeError) as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
         return 1
 
