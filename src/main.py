@@ -1,8 +1,13 @@
 import argparse
+import hashlib
 import sys
 from pathlib import Path
 
-from Crypto.Cipher import AES
+try:
+    from src.hash.sha256 import SHA256
+except ModuleNotFoundError:  # pragma: no cover - direct script execution
+    from hash.sha256 import SHA256
+
 
 try:  # Supports both `python -m src.main` and `python src/main.py`.
     from src.csprng import generate_random_bytes
@@ -51,6 +56,7 @@ def remove_padding(data: bytes) -> bytes:
 
 
 def _aes_ecb(key: bytes):
+    from Crypto.Cipher import AES
     return AES.new(key, AES.MODE_ECB)
 
 
@@ -212,7 +218,7 @@ def decrypt_data(data: bytes, key: bytes, mode: str, iv: bytes | None = None) ->
     raise ValueError(f"Неподдерживаемый режим: {mode}")
 
 
-def build_parser() -> argparse.ArgumentParser:
+def build_encryption_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cryptocore",
         description="Шифрование файлов AES-128 (ECB, CBC, CFB, OFB, CTR).",
@@ -229,8 +235,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> int:
-    parser = build_parser()
+def encryption_main(argv=None) -> int:
+    parser = build_encryption_parser()
+    args = parser.parse_args(argv)
     args = parser.parse_args()
     try:
         if args.decrypt and args.key is None:
@@ -272,6 +279,72 @@ def main() -> int:
     except (ValueError, OSError, RuntimeError) as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
         return 1
+
+
+HASH_ALGORITHMS = ("sha256", "sha3-256")
+
+
+def hash_file(input_path: str, algorithm: str) -> str:
+    """Hash a file in fixed-size chunks without loading it all into memory."""
+    if algorithm not in HASH_ALGORITHMS:
+        raise ValueError(f"Неподдерживаемый алгоритм хеширования: {algorithm}")
+    hasher = SHA256() if algorithm == "sha256" else hashlib.sha3_256()
+    if input_path == "-":
+        import sys
+        stream = sys.stdin.buffer
+        while True:
+            chunk = stream.read(8192)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    else:
+        with open(input_path, "rb") as stream:
+            while True:
+                chunk = stream.read(8192)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def build_dgst_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="cryptocore dgst",
+        description="Вычисление криптографического хеша файла.",
+    )
+    parser.add_argument("--algorithm", required=True, choices=HASH_ALGORITHMS)
+    parser.add_argument("--input", required=True, help="Путь к файлу или - для stdin")
+    parser.add_argument("--output", help="Файл для записи результата (необязательно)")
+    return parser
+
+
+def dgst_main(argv=None) -> int:
+    parser = build_dgst_parser()
+    args = parser.parse_args(argv)
+    try:
+        if args.input != "-" and not Path(args.input).is_file():
+            raise ValueError(f"Входной файл не найден: {args.input}")
+        digest = hash_file(args.input, args.algorithm)
+        output_line = f"{digest} {args.input}\n"
+        if args.output:
+            output_path = Path(args.output)
+            if args.input != "-" and Path(args.input).resolve() == output_path.resolve():
+                raise ValueError("Входной и выходной файлы должны отличаться.")
+            output_path.write_text(output_line, encoding="utf-8")
+        else:
+            print(output_line, end="")
+        return 0
+    except (ValueError, OSError, RuntimeError) as exc:
+        print(f"Ошибка: {exc}", file=sys.stderr)
+        return 1
+
+
+def main() -> int:
+    # Preserve the Sprint 1-3 encryption CLI; route the new subcommand separately.
+    argv = sys.argv[1:]
+    if argv and argv[0] == "dgst":
+        return dgst_main(argv[1:])
+    return encryption_main(argv)
 
 
 if __name__ == "__main__":
