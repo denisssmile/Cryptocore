@@ -284,6 +284,41 @@ def encryption_main(argv=None) -> int:
 HASH_ALGORITHMS = ("sha256", "sha3-256")
 
 
+def hmac_file(input_path: str, key_hex: str, algorithm: str = "sha256") -> str:
+    """Compute HMAC-SHA256 from scratch while reading the file in chunks."""
+    try:
+        from src.mac.hmac import HMAC
+    except ModuleNotFoundError:  # pragma: no cover - direct script execution
+        from mac.hmac import HMAC
+
+    if algorithm != "sha256":
+        raise ValueError("HMAC поддерживает только алгоритм sha256.")
+    try:
+        key = bytes.fromhex(key_hex)
+    except ValueError as exc:
+        raise ValueError("--key должен быть HEX-строкой.") from exc
+    if not key:
+        raise ValueError("--key не должен быть пустым.")
+
+    mac = HMAC(key)
+    if input_path == "-":
+        stream = sys.stdin.buffer
+        while True:
+            chunk = stream.read(8192)
+            if not chunk:
+                break
+            mac.update(chunk)
+    else:
+        with open(input_path, "rb") as stream:
+            while True:
+                chunk = stream.read(8192)
+                if not chunk:
+                    break
+                mac.update(chunk)
+    return mac.hexdigest()
+
+
+
 def hash_file(input_path: str, algorithm: str) -> str:
     """Hash a file in fixed-size chunks without loading it all into memory."""
     if algorithm not in HASH_ALGORITHMS:
@@ -315,6 +350,9 @@ def build_dgst_parser() -> argparse.ArgumentParser:
     parser.add_argument("--algorithm", required=True, choices=HASH_ALGORITHMS)
     parser.add_argument("--input", required=True, help="Путь к файлу или - для stdin")
     parser.add_argument("--output", help="Файл для записи результата (необязательно)")
+    parser.add_argument("--hmac", action="store_true", help="Вычислить HMAC вместо обычного хеша")
+    parser.add_argument("--key", help="Ключ HMAC в HEX (обязателен с --hmac)")
+    parser.add_argument("--verify", help="Файл с ожидаемым HMAC для проверки")
     return parser
 
 
@@ -324,17 +362,38 @@ def dgst_main(argv=None) -> int:
     try:
         if args.input != "-" and not Path(args.input).is_file():
             raise ValueError(f"Входной файл не найден: {args.input}")
-        digest = hash_file(args.input, args.algorithm)
+        if args.hmac:
+            if not args.key:
+                raise ValueError("При использовании --hmac параметр --key обязателен.")
+            digest = hmac_file(args.input, args.key, args.algorithm)
+        else:
+            if args.key:
+                raise ValueError("Параметр --key можно использовать только вместе с --hmac.")
+            if args.verify:
+                raise ValueError("Параметр --verify можно использовать только вместе с --hmac.")
+            digest = hash_file(args.input, args.algorithm)
+
         output_line = f"{digest} {args.input}\n"
         if args.output:
             output_path = Path(args.output)
             if args.input != "-" and Path(args.input).resolve() == output_path.resolve():
                 raise ValueError("Входной и выходной файлы должны отличаться.")
             output_path.write_text(output_line, encoding="utf-8")
-        else:
+
+        if args.verify:
+            expected_text = Path(args.verify).read_text(encoding="utf-8").strip()
+            expected = expected_text.split()[0] if expected_text else ""
+            import hmac as secure_compare
+            if not secure_compare.compare_digest(digest.lower(), expected.lower()):
+                print("[ERROR] HMAC verification failed", file=sys.stderr)
+                return 1
+            print("[OK] HMAC verification successful")
+            return 0
+
+        if not args.output:
             print(output_line, end="")
         return 0
-    except (ValueError, OSError, RuntimeError) as exc:
+    except (ValueError, OSError, RuntimeError, IndexError) as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
         return 1
 
