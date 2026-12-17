@@ -15,7 +15,20 @@ except ModuleNotFoundError:  # pragma: no cover - direct script execution
     from csprng import generate_random_bytes
 
 BLOCK_SIZE = 16
-MODES = ("ecb", "cbc", "cfb", "ofb", "ctr")
+try:
+    from src.modes.classic import (
+        add_padding, remove_padding, encrypt_ecb, decrypt_ecb,
+        encrypt_cbc, decrypt_cbc, encrypt_cfb, decrypt_cfb,
+        encrypt_ofb, decrypt_ofb, encrypt_ctr, decrypt_ctr,
+    )
+except ModuleNotFoundError:  # direct script execution
+    from modes.classic import (
+        add_padding, remove_padding, encrypt_ecb, decrypt_ecb,
+        encrypt_cbc, decrypt_cbc, encrypt_cfb, decrypt_cfb,
+        encrypt_ofb, decrypt_ofb, encrypt_ctr, decrypt_ctr,
+    )
+
+MODES = ("ecb", "cbc", "cfb", "ofb", "ctr", "gcm", "etm")
 
 
 def parse_key(key_hex: str) -> bytes:
@@ -36,135 +49,6 @@ def parse_iv(iv_hex: str) -> bytes:
     if len(iv) != BLOCK_SIZE:
         raise ValueError("IV должен содержать 32 HEX-символа (16 байт).")
     return iv
-
-
-def add_padding(data: bytes) -> bytes:
-    padding_length = BLOCK_SIZE - len(data) % BLOCK_SIZE
-    return data + bytes([padding_length]) * padding_length
-
-
-def remove_padding(data: bytes) -> bytes:
-    if not data or len(data) % BLOCK_SIZE:
-        raise ValueError("Некорректный размер данных для PKCS#7.")
-    padding_length = data[-1]
-    if not 1 <= padding_length <= BLOCK_SIZE:
-        raise ValueError("Некорректное дополнение PKCS#7.")
-    expected = bytes([padding_length]) * padding_length
-    if data[-padding_length:] != expected:
-        raise ValueError("Проверка дополнения PKCS#7 не пройдена.")
-    return data[:-padding_length]
-
-
-def _aes_ecb(key: bytes):
-    from Crypto.Cipher import AES
-    return AES.new(key, AES.MODE_ECB)
-
-
-def encrypt_ecb(data: bytes, key: bytes) -> bytes:
-    data = add_padding(data)
-    cipher = _aes_ecb(key)
-    return b"".join(cipher.encrypt(data[i:i + BLOCK_SIZE])
-                    for i in range(0, len(data), BLOCK_SIZE))
-
-
-def decrypt_ecb(data: bytes, key: bytes) -> bytes:
-    if not data or len(data) % BLOCK_SIZE:
-        raise ValueError("Зашифрованные данные ECB должны быть кратны 16 байтам.")
-    cipher = _aes_ecb(key)
-    plain = b"".join(cipher.decrypt(data[i:i + BLOCK_SIZE])
-                     for i in range(0, len(data), BLOCK_SIZE))
-    return remove_padding(plain)
-
-
-def encrypt_cbc(data: bytes, key: bytes, iv: bytes) -> bytes:
-    cipher = _aes_ecb(key)
-    padded = add_padding(data)
-    previous = iv
-    output = []
-    for i in range(0, len(padded), BLOCK_SIZE):
-        block = padded[i:i + BLOCK_SIZE]
-        mixed = bytes(a ^ b for a, b in zip(block, previous))
-        encrypted = cipher.encrypt(mixed)
-        output.append(encrypted)
-        previous = encrypted
-    return b"".join(output)
-
-
-def decrypt_cbc(data: bytes, key: bytes, iv: bytes) -> bytes:
-    if not data or len(data) % BLOCK_SIZE:
-        raise ValueError("Зашифрованные данные CBC должны быть кратны 16 байтам.")
-    cipher = _aes_ecb(key)
-    previous = iv
-    output = []
-    for i in range(0, len(data), BLOCK_SIZE):
-        block = data[i:i + BLOCK_SIZE]
-        decrypted = cipher.decrypt(block)
-        output.append(bytes(a ^ b for a, b in zip(decrypted, previous)))
-        previous = block
-    return remove_padding(b"".join(output))
-
-
-def encrypt_cfb(data: bytes, key: bytes, iv: bytes) -> bytes:
-    cipher = _aes_ecb(key)
-    feedback = iv
-    output = []
-    for i in range(0, len(data), BLOCK_SIZE):
-        segment = data[i:i + BLOCK_SIZE]
-        stream = cipher.encrypt(feedback)
-        encrypted = bytes(a ^ b for a, b in zip(segment, stream))
-        output.append(encrypted)
-        if len(encrypted) == BLOCK_SIZE:
-            feedback = encrypted
-    return b"".join(output)
-
-
-def decrypt_cfb(data: bytes, key: bytes, iv: bytes) -> bytes:
-    cipher = _aes_ecb(key)
-    feedback = iv
-    output = []
-    for i in range(0, len(data), BLOCK_SIZE):
-        segment = data[i:i + BLOCK_SIZE]
-        stream = cipher.encrypt(feedback)
-        plain = bytes(a ^ b for a, b in zip(segment, stream))
-        output.append(plain)
-        if len(segment) == BLOCK_SIZE:
-            feedback = segment
-    return b"".join(output)
-
-
-def encrypt_ofb(data: bytes, key: bytes, iv: bytes) -> bytes:
-    cipher = _aes_ecb(key)
-    feedback = iv
-    output = []
-    for i in range(0, len(data), BLOCK_SIZE):
-        feedback = cipher.encrypt(feedback)
-        segment = data[i:i + BLOCK_SIZE]
-        output.append(bytes(a ^ b for a, b in zip(segment, feedback)))
-    return b"".join(output)
-
-
-def decrypt_ofb(data: bytes, key: bytes, iv: bytes) -> bytes:
-    return encrypt_ofb(data, key, iv)
-
-
-def _crypt_ctr(data: bytes, key: bytes, iv: bytes) -> bytes:
-    cipher = _aes_ecb(key)
-    counter = int.from_bytes(iv, "big")
-    output = []
-    for i in range(0, len(data), BLOCK_SIZE):
-        stream = cipher.encrypt(counter.to_bytes(BLOCK_SIZE, "big"))
-        segment = data[i:i + BLOCK_SIZE]
-        output.append(bytes(a ^ b for a, b in zip(segment, stream)))
-        counter = (counter + 1) % (1 << 128)
-    return b"".join(output)
-
-
-def encrypt_ctr(data: bytes, key: bytes, iv: bytes) -> bytes:
-    return _crypt_ctr(data, key, iv)
-
-
-def decrypt_ctr(data: bytes, key: bytes, iv: bytes) -> bytes:
-    return _crypt_ctr(data, key, iv)
 
 
 def is_weak_key(key: bytes) -> bool:
@@ -221,7 +105,7 @@ def decrypt_data(data: bytes, key: bytes, mode: str, iv: bytes | None = None) ->
 def build_encryption_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cryptocore",
-        description="Шифрование файлов AES-128 (ECB, CBC, CFB, OFB, CTR).",
+        description="Шифрование и аутентифицированное шифрование файлов AES-128.",
     )
     parser.add_argument("--algorithm", required=True, choices=["aes"])
     parser.add_argument("--mode", required=True, choices=MODES)
@@ -229,7 +113,8 @@ def build_encryption_parser() -> argparse.ArgumentParser:
     operation.add_argument("--encrypt", action="store_true")
     operation.add_argument("--decrypt", action="store_true")
     parser.add_argument("--key", help="Ключ AES-128 в HEX (при шифровании можно не указывать)")
-    parser.add_argument("--iv", help="IV в HEX (только для расшифровки режимов CBC/CFB/OFB/CTR)")
+    parser.add_argument("--iv", "--nonce", dest="iv", help="IV/nonce в HEX (для расшифрования; --nonce является синонимом)")
+    parser.add_argument("--aad", default="", help="Дополнительные аутентифицируемые данные (AAD) в HEX")
     parser.add_argument("--input", required=True)
     parser.add_argument("--output")
     return parser
@@ -238,15 +123,9 @@ def build_encryption_parser() -> argparse.ArgumentParser:
 def encryption_main(argv=None) -> int:
     parser = build_encryption_parser()
     args = parser.parse_args(argv)
-    args = parser.parse_args()
     try:
         if args.decrypt and args.key is None:
             parser.error("для расшифрования параметр --key обязателен.")
-        if args.encrypt and args.iv is not None:
-            raise ValueError("--iv нельзя указывать при шифровании: IV генерируется автоматически.")
-        if args.mode == "ecb" and args.iv is not None:
-            raise ValueError("--iv не применяется в режиме ECB.")
-        iv = parse_iv(args.iv) if args.iv is not None else None
 
         input_path = Path(args.input)
         if not input_path.is_file():
@@ -269,14 +148,77 @@ def encryption_main(argv=None) -> int:
                     file=sys.stderr,
                 )
 
+        try:
+            aad = bytes.fromhex(args.aad)
+        except ValueError as exc:
+            raise ValueError("--aad должен быть HEX-строкой.") from exc
+
         data = input_path.read_bytes()
-        result = (encrypt_data(data, key, args.mode)[0] if args.encrypt
-                  else decrypt_data(data, key, args.mode, iv))
+        if args.mode in ("gcm", "etm"):
+            if args.encrypt and args.iv is not None:
+                raise ValueError("При шифровании nonce генерируется автоматически; --iv/--nonce не указывается.")
+            if args.mode == "gcm":
+                from src.modes.gcm import encrypt as gcm_encrypt, decrypt as gcm_decrypt
+                nonce_size, tag_size = 12, 16
+                if args.encrypt:
+                    nonce, ciphertext, tag = gcm_encrypt(data, key, aad=aad)
+                    result = nonce + ciphertext + tag
+                else:
+                    if args.iv is not None:
+                        nonce = bytes.fromhex(args.iv)
+                        if not nonce:
+                            raise ValueError("Nonce не должен быть пустым.")
+                        if len(data) < tag_size:
+                            raise ValueError("Файл слишком короткий: отсутствует GCM tag.")
+                        ciphertext, tag = data[:-tag_size], data[-tag_size:]
+                    else:
+                        if len(data) < nonce_size + tag_size:
+                            raise ValueError("Файл слишком короткий: отсутствует nonce или GCM tag.")
+                        nonce, ciphertext, tag = data[:nonce_size], data[nonce_size:-tag_size], data[-tag_size:]
+                    result = gcm_decrypt(ciphertext, tag, key, nonce, aad)
+            else:
+                from src.aead.etm import encrypt as etm_encrypt, decrypt as etm_decrypt
+                nonce_size, tag_size = 16, 32
+                if args.encrypt:
+                    nonce, ciphertext, tag = etm_encrypt(data, key, aad=aad)
+                    result = nonce + ciphertext + tag
+                else:
+                    if args.iv is not None:
+                        nonce = bytes.fromhex(args.iv)
+                        if len(nonce) != nonce_size:
+                            raise ValueError("EtM nonce должен содержать 16 байт.")
+                        if len(data) < tag_size:
+                            raise ValueError("Файл слишком короткий: отсутствует EtM tag.")
+                        ciphertext, tag = data[:-tag_size], data[-tag_size:]
+                    else:
+                        if len(data) < nonce_size + tag_size:
+                            raise ValueError("Файл слишком короткий: отсутствует nonce или EtM tag.")
+                        nonce, ciphertext, tag = data[:nonce_size], data[nonce_size:-tag_size], data[-tag_size:]
+                    result = etm_decrypt(ciphertext, tag, key, nonce, aad)
+        else:
+            if args.aad:
+                raise ValueError("--aad применяется только с режимами gcm и etm.")
+            if args.iv is not None and args.encrypt:
+                raise ValueError("--iv нельзя указывать при шифровании: IV генерируется автоматически.")
+            if args.mode == "ecb" and args.iv is not None:
+                raise ValueError("--iv не применяется в режиме ECB.")
+            iv = parse_iv(args.iv) if args.iv is not None else None
+            result = (encrypt_data(data, key, args.mode)[0] if args.encrypt
+                      else decrypt_data(data, key, args.mode, iv))
+
+        # Authentication is completed before this write; failed decryptions never create output.
         output_path.write_bytes(result)
         action = "Зашифровано" if args.encrypt else "Расшифровано"
         print(f"{action} ({args.mode.upper()}): {input_path} -> {output_path}")
         return 0
-    except (ValueError, OSError, RuntimeError) as exc:
+    except ValueError as exc:
+        message = str(exc)
+        if "Authentication failed" in message:
+            print(f"[ERROR] {message}", file=sys.stderr)
+        else:
+            print(f"Ошибка: {message}", file=sys.stderr)
+        return 1
+    except (OSError, RuntimeError) as exc:
         print(f"Ошибка: {exc}", file=sys.stderr)
         return 1
 
@@ -398,11 +340,49 @@ def dgst_main(argv=None) -> int:
         return 1
 
 
+
+def derive_main(argv=None) -> int:
+    """CLI entry point for PBKDF2-HMAC-SHA256 key derivation."""
+    import secrets
+    parser = argparse.ArgumentParser(prog="cryptocore derive", description="PBKDF2-HMAC-SHA256 key derivation")
+    parser.add_argument("--password", required=True, help="Password (quote shell-special characters)")
+    parser.add_argument("--salt", help="Salt in hexadecimal; generated randomly when omitted")
+    parser.add_argument("--iterations", type=int, default=100_000)
+    parser.add_argument("--length", type=int, default=32, help="Derived key length in bytes")
+    parser.add_argument("--algorithm", choices=["pbkdf2"], default="pbkdf2")
+    parser.add_argument("--output", help="Write raw derived key bytes to this file")
+    args = parser.parse_args(argv)
+    try:
+        if args.salt is None:
+            salt = secrets.token_bytes(16)
+        else:
+            try:
+                salt = bytes.fromhex(args.salt)
+            except ValueError as exc:
+                raise ValueError("--salt must be a hexadecimal string") from exc
+            if not salt:
+                raise ValueError("--salt must not be empty")
+        try:
+            from src.kdf.pbkdf2 import pbkdf2_hmac_sha256
+        except ModuleNotFoundError:  # direct script execution
+            from kdf.pbkdf2 import pbkdf2_hmac_sha256
+        key = pbkdf2_hmac_sha256(args.password, salt, args.iterations, args.length)
+        if args.output:
+            Path(args.output).write_bytes(key)
+        print(f"{key.hex()} {salt.hex()}")
+        return 0
+    except (ValueError, TypeError, OSError) as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
+        return 1
+
+
 def main() -> int:
     # Preserve the Sprint 1-3 encryption CLI; route the new subcommand separately.
     argv = sys.argv[1:]
     if argv and argv[0] == "dgst":
         return dgst_main(argv[1:])
+    if argv and argv[0] == "derive":
+        return derive_main(argv[1:])
     return encryption_main(argv)
 
 

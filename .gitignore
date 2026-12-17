@@ -1,20 +1,24 @@
-# Python
+# Python environments and generated files
+.venv/
+venv/
 __pycache__/
 *.py[cod]
-.venv/
+.pytest_cache/
+.coverage
+htmlcov/
 .idea/
+.vscode/
 
-# Local test data
-secret.txt
-plaintext.txt
-ciphertext.bin
-decrypted.txt
+# Build artifacts
+build/
+dist/
+*.egg-info/
+
+# Local secrets and generated crypto output
+.env
+*.key
 *.enc
 *.dec
-
-# Sprint 2 temporary test files
-*.bin
-plaintext.txt
-*_decrypted.txt
-cryptocore_decrypted.txt
+secret.txt
+nist_sample.bin
 src/replay_pid*.log

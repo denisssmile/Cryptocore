@@ -1,5 +1,14 @@
 # CryptoCore
 
+
+> Полная документация:
+> - [Руководство пользователя](docs/USERGUIDE.md)
+> - [API и техническое описание](docs/API.md)
+> - [Руководство разработчика](docs/DEVELOPMENT.md)
+> - [Памятка к защите курсовой](docs/DEFENSE_GUIDE.md)
+> - [Фактический статус соответствия требованиям](docs/COMPLIANCE.md)
+
+
 CryptoCore — консольная программа для шифрования и расшифрования файлов с помощью AES-128.
 
 ## Возможности
@@ -19,9 +28,19 @@ CryptoCore — консольная программа для шифровани
 
 ## Установка
 
+Рекомендуется Python 3.10 или новее. Из корневой папки проекта выполните:
+
 ```bash
-python -m pip install -r requirements.txt
+python -m venv .venv
+# Windows PowerShell:
+.venv\\Scripts\\Activate.ps1
+# macOS/Linux:
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install -e .
 ```
+
+После установки должна быть доступна команда `cryptocore`. Если установка консольной команды не требуется, можно запускать `python -m src.main`.
 
 ## Запуск
 
@@ -30,7 +49,7 @@ python -m pip install -r requirements.txt
 При шифровании параметр `--key` можно не указывать. CryptoCore создаст случайный 16-байтовый ключ AES-128, выведет его в терминал в HEX и продолжит шифрование.
 
 ```bash
-python src/main.py --algorithm aes --mode ctr --encrypt --input plaintext.txt --output ciphertext.bin
+cryptocore --algorithm aes --mode ctr --encrypt --input plaintext.txt --output ciphertext.bin
 ```
 
 Пример строки в терминале:
@@ -46,7 +65,7 @@ python src/main.py --algorithm aes --mode ctr --encrypt --input plaintext.txt --
 Если `--key` указан, программа использует именно его:
 
 ```bash
-python src/main.py --algorithm aes --mode cbc --encrypt --key 000102030405060708090a0b0c0d0e0f --input plaintext.txt --output ciphertext.bin
+cryptocore --algorithm aes --mode cbc --encrypt --key 000102030405060708090a0b0c0d0e0f --input plaintext.txt --output ciphertext.bin
 ```
 
 ### Расшифрование
@@ -54,7 +73,7 @@ python src/main.py --algorithm aes --mode cbc --encrypt --key 000102030405060708
 При расшифровании `--key` обязателен. Для файла, зашифрованного с автоматически созданным ключом, укажите ключ, который программа вывела при шифровании:
 
 ```bash
-python src/main.py --algorithm aes --mode ctr --decrypt --key 1a2b3c4d5e6f7890fedcba9876543210 --input ciphertext.bin --output decrypted.txt
+cryptocore --algorithm aes --mode ctr --decrypt --key 1a2b3c4d5e6f7890fedcba9876543210 --input ciphertext.bin --output decrypted.txt
 ```
 
 Если `--key` не указан при расшифровании, программа завершится с ошибкой.
@@ -62,8 +81,8 @@ python src/main.py --algorithm aes --mode ctr --decrypt --key 1a2b3c4d5e6f7890fe
 ### ECB
 
 ```bash
-python src/main.py --algorithm aes --mode ecb --encrypt --key 000102030405060708090a0b0c0d0e0f --input plaintext.txt --output ciphertext.bin
-python src/main.py --algorithm aes --mode ecb --decrypt --key 000102030405060708090a0b0c0d0e0f --input ciphertext.bin --output decrypted.txt
+cryptocore --algorithm aes --mode ecb --encrypt --key 000102030405060708090a0b0c0d0e0f --input plaintext.txt --output ciphertext.bin
+cryptocore --algorithm aes --mode ecb --decrypt --key 000102030405060708090a0b0c0d0e0f --input ciphertext.bin --output decrypted.txt
 ```
 
 ### IV для CBC, CFB, OFB и CTR
@@ -71,7 +90,7 @@ python src/main.py --algorithm aes --mode ecb --decrypt --key 000102030405060708
 При шифровании IV создаётся автоматически с помощью CSPRNG и добавляется в начало выходного файла. При расшифровании он читается из первых 16 байт файла. Если шифротекст не содержит IV (например, создан OpenSSL), его можно передать явно:
 
 ```bash
-python src/main.py --algorithm aes --mode cbc --decrypt --key 000102030405060708090a0b0c0d0e0f --iv AABBCCDDEEFF00112233445566778899 --input ciphertext_without_iv.bin --output decrypted.txt
+cryptocore --algorithm aes --mode cbc --decrypt --key 000102030405060708090a0b0c0d0e0f --iv AABBCCDDEEFF00112233445566778899 --input ciphertext_without_iv.bin --output decrypted.txt
 ```
 
 Для CFB, OFB и CTR замени `cbc` на нужное имя режима.
@@ -156,8 +175,8 @@ CryptoCore поддерживает отдельную подкоманду `dgs
 ### Вычисление хеша файла
 
 ```bash
-python src/main.py dgst --algorithm sha256 --input document.pdf
-python src/main.py dgst --algorithm sha3-256 --input backup.tar
+cryptocore dgst --algorithm sha256 --input document.pdf
+cryptocore dgst --algorithm sha3-256 --input backup.tar
 ```
 
 Формат вывода соответствует `sum`-утилитам:
@@ -169,7 +188,7 @@ HASH_VALUE INPUT_FILE_PATH
 Сохранение результата в файл:
 
 ```bash
-python src/main.py dgst --algorithm sha3-256 --input backup.tar --output backup.sha3
+cryptocore dgst --algorithm sha3-256 --input backup.tar --output backup.sha3
 ```
 
 В `--output` записывается та же строка, которая была бы напечатана в stdout.
@@ -177,7 +196,7 @@ python src/main.py dgst --algorithm sha3-256 --input backup.tar --output backup.
 В качестве входа также можно указать `-` для чтения бинарных данных из stdin:
 
 ```bash
-echo -n "abc" | python src/main.py dgst --algorithm sha256 --input -
+echo -n "abc" | cryptocore dgst --algorithm sha256 --input -
 ```
 
 ### Обработка больших файлов
@@ -188,9 +207,9 @@ echo -n "abc" | python src/main.py dgst --algorithm sha256 --input -
 
 ```powershell
 fsutil file createnew large_test.bin 1073741825
-python src/main.py dgst --algorithm sha256 --input large_test.bin
+cryptocore dgst --algorithm sha256 --input large_test.bin
 Get-FileHash large_test.bin -Algorithm SHA256
-python src/main.py dgst --algorithm sha3-256 --input large_test.bin
+cryptocore dgst --algorithm sha3-256 --input large_test.bin
 ```
 
 Для независимого сравнения SHA3-256 в среде с установленной утилитой `sha3sum`:
@@ -225,7 +244,7 @@ HMAC — код аутентификации сообщения, который 
 ### Вычисление HMAC
 
 ```bash
-python src/main.py dgst --algorithm sha256 --hmac --key 00112233445566778899aabbccddeeff --input message.txt
+cryptocore dgst --algorithm sha256 --hmac --key 00112233445566778899aabbccddeeff --input message.txt
 ```
 
 Формат вывода: `HMAC_VALUE INPUT_FILE_PATH`. Ключ задаётся шестнадцатеричной строкой и может иметь произвольную длину.
@@ -233,7 +252,7 @@ python src/main.py dgst --algorithm sha256 --hmac --key 00112233445566778899aabb
 ### Проверка сохранённого HMAC
 
 ```bash
-python src/main.py dgst --algorithm sha256 --hmac --key 00112233445566778899aabbccddeeff --input message.txt --verify expected_hmac.txt
+cryptocore dgst --algorithm sha256 --hmac --key 00112233445566778899aabbccddeeff --input message.txt --verify expected_hmac.txt
 ```
 
 При совпадении программа выводит `[OK] HMAC verification successful` и возвращает код 0. При несовпадении выводит ошибку и возвращает ненулевой код. Файл проверки может содержать только HMAC или стандартную строку `HMAC_VALUE FILENAME`.
@@ -247,3 +266,60 @@ python -m unittest discover -s tests -v
 ```
 
 Тесты включают векторы RFC 4231, короткие/равные/длинные ключи, пустое сообщение и потоковое обновление HMAC.
+
+
+## Sprint 6: аутентифицированное шифрование (AEAD)
+
+CryptoCore добавляет два режима, объединяющих конфиденциальность и проверку целостности:
+- **GCM (AES-GCM)** — реализация GHASH и умножения в GF(2^128) по NIST SP 800-38D. Используется AES-128 из установленной зависимости PyCryptodome.
+- **EtM (Encrypt-then-MAC)** — AES-CTR для шифрования и HMAC-SHA256 для аутентификации. Ключи шифрования и MAC раздельно выводятся из мастер-ключа с разными контекстными метками.
+
+### AES-GCM
+
+Формат файла: `nonce (12 байт) || ciphertext || tag (16 байт)`. Nonce создаётся случайно при шифровании. Для расшифрования он автоматически читается из начала файла. Параметр `--aad` задаёт дополнительные аутентифицируемые данные в HEX; AAD не шифруются, но входят в проверку тега.
+
+```bash
+cryptocore --algorithm aes --mode gcm --encrypt --key 000102030405060708090a0b0c0d0e0f --input plaintext.txt --output ciphertext.bin --aad aabbccddeeff
+cryptocore --algorithm aes --mode gcm --decrypt --key 000102030405060708090a0b0c0d0e0f --input ciphertext.bin --output decrypted.txt --aad aabbccddeeff
+```
+
+Для файла, где nonce хранится отдельно, его можно передать при расшифровании через `--nonce` (или совместимый алиас `--iv`); в этом случае входной файл содержит только ciphertext и tag. Изменение AAD, ciphertext или tag приводит к ошибке аутентификации. До успешной проверки тега открытый текст не записывается в выходной файл.
+
+### Encrypt-then-MAC
+
+EtM использует формат `nonce (16 байт) || ciphertext || HMAC-SHA256 tag (32 байта)`. HMAC вычисляется как `HMAC(K_m, nonce || len(AAD) || AAD || ciphertext)`: nonce и AAD также защищены от подмены. Ключи `K_e` и `K_m` выводятся независимо из мастер-ключа с разными контекстными метками.
+
+```bash
+cryptocore --algorithm aes --mode etm --encrypt --key 000102030405060708090a0b0c0d0e0f --input plaintext.txt --output etm.bin --aad aabbccddeeff
+cryptocore --algorithm aes --mode etm --decrypt --key 000102030405060708090a0b0c0d0e0f --input etm.bin --output etm_decrypted.txt --aad aabbccddeeff
+```
+
+### Тесты Sprint 6
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Добавлены тесты векторов AES-GCM из NIST SP 800-38D, пустого сообщения, полного блока, AAD, nonce нестандартной длины, модификации ciphertext/tag/AAD и Encrypt-then-MAC.
+
+
+## Sprint 7: вывод ключей (KDF)
+
+Добавлены `src/kdf/pbkdf2.py` (PBKDF2-HMAC-SHA256 с использованием HMAC из Sprint 5) и `src/kdf/hkdf.py` (контекстное разделение ключей по формуле задания; это не RFC 5869 HKDF).
+
+```bash
+cryptocore derive --password "My password" --iterations 200000 --length 32
+cryptocore derive --password "My password" --salt a1b2c3d4 --iterations 100000 --length 32 --output derived.key
+```
+
+Без `--salt` создаётся случайная 16-байтовая соль. Вывод: `KEY_HEX SALT_HEX`. `--output` записывает только бинарный ключ. Увеличение числа итераций замедляет перебор паролей; выбирайте значение по требованиям и производительности системы.
+
+## Sprint 8: документация и качество
+
+Документы находятся в `docs/API.md`, `docs/USERGUIDE.md`, `docs/DEVELOPMENT.md`. Также добавлены `CHANGELOG.md`, `CONTRIBUTING.md`, `SECURITY.md`, структурированные тесты и единый запуск:
+
+```bash
+python tests/run_tests.py
+```
+
+**Ограничение:** проект предназначен для обучения. Текущий файловый CLI загружает входной файл целиком; обработка файлов более 1 GiB потоками не реализована. Не используйте эту реализацию для защиты критичных данных.

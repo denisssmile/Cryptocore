@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cryptocore-coursework"
+version = "1.0.0"
+description = "Educational cryptography CLI and library"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["pycryptodome==3.24.1"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+cryptocore = "src.main:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["src*"]
